@@ -3349,7 +3349,16 @@ def _classify_media_local_ingest_receipt(body: object, scanned: int) -> dict:
     """
     unverified = {"ok": False, "error": "ingest_receipt_unverified",
                   "retry_prohibited": True}
-    if not isinstance(body, dict) or body.get("ok") is not True:
+    if not isinstance(body, dict):
+        return unverified
+    # The K ingest handler legitimately returns a 409 after some writes have
+    # committed. Preserve its receipt for reconciliation, never replay blindly.
+    partial_declared = (
+        body.get("ok") is False
+        and body.get("error") == "media_local_ingest_incomplete"
+        and body.get("retry_prohibited") is True
+    )
+    if body.get("ok") is not True and not partial_declared:
         return unverified
     receipt_id = body.get("audit_receipt_id")
     matched, created = body.get("matched"), body.get("created")
@@ -3378,7 +3387,13 @@ def _classify_media_local_ingest_receipt(body: object, scanned: int) -> dict:
               "matched": matched, "created": created, "accepted": accepted,
               "rejected": scanned - accepted}
     if accepted != scanned:
+        # A 200/ok:true that omits files is not an authoritative partial
+        # receipt. Only the handler's explicit 409 schema is accepted.
+        if not partial_declared:
+            return unverified
         result.update(error="ingest_manifest_incomplete", retry_prohibited=True)
+    elif body.get("ok") is not True:
+        return unverified
     return result
 
 
@@ -3409,7 +3424,12 @@ def cap_media_local_ingest(ctx: ActionContext) -> dict:
     label_by_root = {d["root"]: d.get("volume_label") for d in detected}
     exts = [e.lower() for e in (payload.get("patterns") or [".mp4", ".mov", ".m4v", ".mkv", ".avi"])]
     needle = str(payload.get("name_contains") or "").lower().strip()
-    limit = int(payload.get("limit") or 400)
+    try:
+        limit = int(payload.get("limit") if payload.get("limit") is not None else 400)
+    except (TypeError, ValueError, OverflowError):
+        return {"ok": False, "error": "invalid_scan_limit", "max_items": 500}
+    if limit < 1 or limit > 500:
+        return {"ok": False, "error": "invalid_scan_limit", "max_items": 500}
     min_bytes = int(payload.get("min_size_mb") or 20) * 1024 * 1024
     do_probe = bool(payload.get("probe", True))
     skip_dirs = {"$recycle.bin", "system volume information", "windows",
@@ -3422,6 +3442,7 @@ def cap_media_local_ingest(ctx: ActionContext) -> dict:
 
     items: list[dict] = []
     scanned: list[dict] = []
+    scan_limit_exceeded = False
     for root in roots:
         p = Path(str(root))
         info = {"root": str(p), "exists": p.exists(), "files": 0,
@@ -3431,8 +3452,6 @@ def cap_media_local_ingest(ctx: ActionContext) -> dict:
             continue
         try:
             for f in p.rglob("*"):
-                if len(items) >= limit:
-                    break
                 try:
                     if any(part.lower() in skip_dirs for part in f.parts):
                         continue
@@ -3445,6 +3464,12 @@ def cap_media_local_ingest(ctx: ActionContext) -> dict:
                     continue
                 if needle and needle not in f.name.lower():
                     continue
+                # Peek at the next eligible master before declaring the scan
+                # complete. Stopping at the configured limit is not proof the
+                # device has no more source files.
+                if len(items) >= limit:
+                    scan_limit_exceeded = True
+                    break
                 rec = {
                     "path": str(f),
                     "file_name": f.name,
@@ -3468,6 +3493,8 @@ def cap_media_local_ingest(ctx: ActionContext) -> dict:
         except Exception as e:
             info["error"] = str(e)
         scanned.append(info)
+        if scan_limit_exceeded:
+            break
 
     if not items:
         return {"ok": False, "error": "no_master_files_found", "roots": scanned,
@@ -3503,14 +3530,35 @@ def cap_media_local_ingest(ctx: ActionContext) -> dict:
                 "scanned": len(items), "roots": scanned,
                 "retry_prohibited": True}
 
+    if r.status_code == 409:
+        # Project K returned durable per-file results, but not all source
+        # entries were accepted. Expose the receipt and counts at top level.
+        outcome = _classify_media_local_ingest_receipt(body, len(items))
+        return {
+            **outcome, "status": 409, "scanned": len(items),
+            "roots": scanned, "detected_drives": detected,
+            "scan_limit_exceeded": scan_limit_exceeded,
+            "results": body.get("results", []) if isinstance(body, dict) else [],
+            "companion_version": COMPANION_VERSION,
+        }
+
     if r.status_code >= 400:
         return {"ok": False, "error": "ingest_rejected", "status": r.status_code,
                 "body": body, "scanned": len(items),
                 "retry_prohibited": bool(body.get("retry_prohibited")) if isinstance(body, dict) else True}
 
     outcome = _classify_media_local_ingest_receipt(body, len(items))
+    scan_error = scan_limit_exceeded or any(
+        not entry["exists"] or entry.get("error") for entry in scanned
+    )
+    if outcome.get("ok") and scan_error:
+        # The posted manifest is durable, but the source inventory was not
+        # exhausted. Do not mark the whole device ingestion complete.
+        outcome = {**outcome, "ok": False, "error": "local_scan_incomplete",
+                   "retry_prohibited": True}
     return {
         **outcome,
+        "scan_limit_exceeded": scan_limit_exceeded,
         "detected_drives": detected,
         "roots": scanned,
         "scanned": len(items),

@@ -55,6 +55,9 @@ except Exception:  # policy module missing -> behave as before
 
 CHUNK_SIZE = 6 * 1024 * 1024  # 6 MiB — TUS minimum for Supabase resumable
 CANONICAL_SUPABASE_HOST = "kwbegsybeyyxfmavjswv.supabase.co"
+# Large TUS uploads use the dedicated Project K Storage hostname. The fixed
+# host avoids the API gateway for large media without allowing a foreign target.
+CANONICAL_TUS_STORAGE_HOST = "kwbegsybeyyxfmavjswv.storage.supabase.co"
 TUS_ENDPOINT_PATH = "/storage/v1/upload/resumable"
 HEARTBEAT_INTERVAL_SECONDS = 120  # keep a 30-minute server lease alive during long transcodes
 MEDIA_MIRROR_WORKER_PROTOCOL = "2026-11-01-lease-ack-v1"
@@ -70,6 +73,14 @@ class MirrorUploadIndeterminate(RuntimeError):
 
 def env(name: str, required: bool = True) -> str:
     v = os.environ.get(name, "").strip()
+    if name == "SUPABASE_SERVICE_ROLE_KEY" and not v and os.name == "nt":
+        # Owner-only fallback. The credential stays in Windows Credential Manager,
+        # never in source, process arguments, logs, or a persistent env var.
+        try:
+            import keyring
+            v = (keyring.get_password("unk-companion", "SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+        except Exception:
+            v = ""
     if required and not v:
         raise RuntimeError(f"Missing env var: {name}")
     return v
@@ -447,26 +458,38 @@ def tus_create(
     content_type: str,
 ) -> str:
     """Create a TUS upload and return the upload URL to PATCH into."""
-    supabase_url = require_https_supabase_origin(supabase_url)
-    endpoint = f"{supabase_url}{TUS_ENDPOINT_PATH}"
+    # Verify the original API/claim origin BEFORE any privileged request.
+    require_https_supabase_origin(supabase_url)
+    # Direct Storage hostname is required for large-file throughput/limits.
+    # validate_tus_location below also fences the server Location to this host.
+    endpoint = f"https://{CANONICAL_TUS_STORAGE_HOST}{TUS_ENDPOINT_PATH}"
     metadata = ",".join([
         f"bucketName {_b64(bucket)}",
         f"objectName {_b64(object_path)}",
         f"contentType {_b64(content_type)}",
         f"cacheControl {_b64('3600')}",
     ])
-    r = requests.post(
-        endpoint,
-        headers={
-            "Authorization": f"Bearer {service_key}",
-            "apikey": service_key,
-            "Tus-Resumable": "1.0.0",
-            "Upload-Length": str(total_bytes),
-            "Upload-Metadata": metadata,
-        },
-        timeout=30,
-        allow_redirects=False,
-    )
+    try:
+        r = requests.post(
+            endpoint,
+            headers={
+                "Authorization": f"Bearer {service_key}",
+                "apikey": service_key,
+                "Tus-Resumable": "1.0.0",
+                "Upload-Length": str(total_bytes),
+                "Upload-Metadata": metadata,
+            },
+            timeout=30,
+            allow_redirects=False,
+        )
+    except requests.exceptions.RequestException:
+        # The server could have created a TUS session before losing the reply.
+        # Never fire a terminal failure callback or blindly create another.
+        raise MirrorUploadIndeterminate("TUS CREATE response uncertain") from None
+    if 500 <= r.status_code < 600:
+        # 544 DatabaseTimeout (and other Storage 5xx) cannot prove that
+        # creation did not commit. Preserve the native claim for reconciliation.
+        raise MirrorUploadIndeterminate("TUS CREATE Storage 5xx; session state uncertain")
     if r.status_code not in (201, 200):
         raise RuntimeError(f"TUS create failed: HTTP {r.status_code}")
     location = r.headers.get("Location")
@@ -499,6 +522,10 @@ def tus_patch_chunk(
         # The server may have committed this PATCH before the response was lost.
         # Keep the lease and TUS pointer for an authoritative HEAD reconciliation.
         raise MirrorUploadIndeterminate("TUS PATCH response uncertain") from None
+    if 500 <= r.status_code < 600:
+        # A Storage failure can arrive after bytes/offset have been committed.
+        # Let the original lease handler defer to authoritative HEAD/reconcile.
+        raise MirrorUploadIndeterminate("TUS PATCH Storage 5xx; offset state uncertain")
     if r.status_code != 204:
         raise RuntimeError(f"TUS PATCH failed at offset {offset}: HTTP {r.status_code}")
     ack = r.headers.get("Upload-Offset")

@@ -1,5 +1,21 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Returning to J. Fortitude</title></head><body>
-<p>Returning to J. Fortitude...</p>
-<script>(()=>{const requested=location.pathname+location.search+location.hash;const safe=requested.startsWith("/")&&!requested.startsWith("//")?requested:"/";sessionStorage.setItem("jf:spa-deep-link",safe);location.replace("/?__jf_spa=1")})()</script>
-</body></html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>Returning to J. Fortitude…</title>
+  </head>
+  <body>
+    <p>Returning to the requested J. Fortitude page…</p>
+    <script>
+      (() => {
+        const key = "jf:spa-deep-link";
+        const requested = window.location.pathname + window.location.search + window.location.hash;
+        const safe = requested.startsWith("/") && !requested.startsWith("//") ? requested : "/";
+        window.sessionStorage.setItem(key, safe);
+        window.location.replace("/?__jf_spa=1");
+      })();
+    </script>
+  </body>
+</html>
