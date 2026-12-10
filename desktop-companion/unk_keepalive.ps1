@@ -4,6 +4,7 @@
 # Desktop Commander relay when its user-session agent is absent.
 
 $ErrorActionPreference = "SilentlyContinue"
+$KeepAliveStartedUtc = [DateTime]::UtcNow
 Set-Location -Path $PSScriptRoot
 
 $TaskName = "UnkSupervisor"
@@ -512,22 +513,38 @@ function Ensure-RemoteDesktopCommander {
 }
 
 function Assert-PowerPosture {
-  if (-not (Test-Path $PersistenceRepair)) {
-    Log "Power posture repair skipped; repair_persistence.ps1 missing."
-    return
-  }
+  if (-not (Test-Path $PersistenceRepair)) { return }
   $age = ReceiptAgeSeconds $PowerReceiptFile
   if ($null -ne $age -and $age -lt $PowerRepairCadenceSeconds) { return }
+  # Preserve the installed host's recovery behavior: do not start duplicate
+  # power repairs, and never let a child outlive the scheduled parent budget.
   try {
-    $actionId = if ($env:USERNAME -eq "SYSTEM") { "boot_keepalive" } else { "keepalive_tick" }
-    $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PersistenceRepair -Apply -ActionId $actionId 2>&1 | Out-String
-    $tail = $out.Substring([Math]::Max(0, $out.Length - 800))
-    Log "Power posture assertion completed. action=$actionId receipt_age_secs=$age output_tail=$tail"
-  } catch {
-    Log "Power posture assertion failed: $($_.Exception.Message)"
-  }
+    $scriptPattern = [regex]::Escape($PersistenceRepair)
+    $inFlight = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Stop | Where-Object {
+      ([string]$_.CommandLine) -match ($scriptPattern + '(?:["\s]|$)') -and
+      ([string]$_.CommandLine) -match '(?i)-ActionId\s+(?:keepalive_tick|boot_keepalive)(?:\s|$)'
+    })
+    if ($inFlight.Count -gt 0) { Log 'Power posture repair already active; no duplicate started.'; return }
+  } catch { Log 'Power posture process ownership unavailable; deferring duplicate risk.'; return }
+  $remainingMs = [int][Math]::Floor(125000 - ([DateTime]::UtcNow - $KeepAliveStartedUtc).TotalMilliseconds)
+  if ($remainingMs -lt 10000) { Log 'Power posture repair deferred: insufficient parent-task budget.'; return }
+  $p = $null
+  try {
+    $actionId = if ($env:USERNAME -eq 'SYSTEM') { 'boot_keepalive' } else { 'keepalive_tick' }
+    $outFile = Join-Path $StateDir 'power_posture_last.stdout.log'
+    $errFile = Join-Path $StateDir 'power_posture_last.stderr.log'
+    $args = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $PersistenceRepair + '"'),'-Apply','-ActionId',$actionId)
+    $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $args -WindowStyle Hidden -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile -ErrorAction Stop
+    if (-not $p.WaitForExit($remainingMs)) {
+      # Kill only the exact child we started, via its process handle.
+      try { $p.Kill(); [void]$p.WaitForExit(5000) } catch { Log 'Power repair child cleanup failed.' }
+      Log 'Power posture repair exceeded parent-task budget.'
+      return
+    }
+    Log "Power posture assertion completed. action=$actionId exit=$($p.ExitCode)"
+  } catch { Log 'Power posture assertion failed.' }
+  finally { if ($null -ne $p) { $p.Dispose() } }
 }
-
 
 # The installed companion is a long-lived copy, not a read-through to GitHub.
 # A stale installation can keep heartbeating the forbidden legacy source even
@@ -660,7 +677,6 @@ COMPANION_URL = f"{FUNCTIONS_BASE}/desktop-companion"
 try {
   Repair-StaleUnkCompanionRoute
   Repair-StaleUnkSupervisorRoute
-  Assert-PowerPosture
   Ensure-AIBridge
   Ensure-FixerWorker
   Ensure-MediaMirrorWorker
@@ -719,6 +735,7 @@ try {
   } else {
     Log "Supervisor healthy. state=$($task.State) marker_age_secs=$age"
   }
+  Assert-PowerPosture
 } catch {
   Log "Keepalive failure: $($_.Exception.Message)"
   exit 1
