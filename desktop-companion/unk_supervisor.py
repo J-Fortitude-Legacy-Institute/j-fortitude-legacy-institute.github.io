@@ -214,17 +214,43 @@ def _child_pid() -> int | None:
 
 
 def _is_alive(pid: int) -> bool:
-    if pid <= 0: return False
+    """Check the exact kernel process handle, never a slow tasklist substring.
+
+    Windows tasklist could time out when Jwoffice was overloaded. Treating
+    that transient timeout as a dead Unk companion caused unnecessary
+    supervisor launches, whose singleton startup killed the old companion.
+    Query the process exit status directly without modifying the process.
+    """
+    if type(pid) is not int or pid <= 0:
+        return False
     if os.name == "nt":
         try:
-            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True, timeout=5)
-            return str(pid) in (out.stdout or "")
-        except Exception:
+            import ctypes
+            from ctypes import wintypes
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            open_process = kernel.OpenProcess
+            open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            open_process.restype = wintypes.HANDLE
+            exit_code_fn = kernel.GetExitCodeProcess
+            exit_code_fn.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            exit_code_fn.restype = wintypes.BOOL
+            close_handle = kernel.CloseHandle
+            close_handle.argtypes = [wintypes.HANDLE]
+            close_handle.restype = wintypes.BOOL
+            handle = open_process(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return False
+            try:
+                exit_code = wintypes.DWORD()
+                return bool(exit_code_fn(handle, ctypes.byref(exit_code))) and exit_code.value == 259
+            finally:
+                close_handle(handle)
+        except (OSError, AttributeError, TypeError, ValueError):
             return False
     try:
         os.kill(pid, 0)
         return True
-    except Exception:
+    except OSError:
         return False
 
 
