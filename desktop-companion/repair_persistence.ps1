@@ -70,13 +70,27 @@ function TaskSnapshot([string]$Name) {
     last_run_time = if ($info) { [string]$info.LastRunTime } else { $null }
     last_task_result = if ($info) { $info.LastTaskResult } else { $null }
     next_run_time = if ($info) { [string]$info.NextRunTime } else { $null }
-    triggers = @($task.Triggers | ForEach-Object { $_ | Select-Object * })
-    settings = $task.Settings | Select-Object *
-    principal = $task.Principal | Select-Object *
+    # Project only primitive scheduled-task properties. Raw CIM graphs can
+    # expand recursively into huge JSON objects and exhaust host memory.
+    triggers = @($task.Triggers | ForEach-Object {
+      @{ type = [string]$_.CimClass.CimClassName; enabled = [bool]$_.Enabled; start_boundary = [string]$_.StartBoundary }
+    })
+    settings = @{
+      wake_to_run = [bool]$task.Settings.WakeToRun
+      start_when_available = [bool]$task.Settings.StartWhenAvailable
+      restart_count = [int]$task.Settings.RestartCount
+      restart_interval = [string]$task.Settings.RestartInterval
+      execution_time_limit = [string]$task.Settings.ExecutionTimeLimit
+    }
+    principal = @{
+      user_id = [string]$task.Principal.UserId
+      logon_type = [string]$task.Principal.LogonType
+      run_level = [string]$task.Principal.RunLevel
+    }
     run_only_when_user_logged_on = (($task.Principal.LogonType -eq 'Interactive') -or ($task.Principal.LogonType -eq 'InteractiveToken'))
     wake_to_run = [bool]$task.Settings.WakeToRun
     start_when_available = [bool]$task.Settings.StartWhenAvailable
-    restart_count = $task.Settings.RestartCount
+    restart_count = [int]$task.Settings.RestartCount
     restart_interval = [string]$task.Settings.RestartInterval
     xml_has_unlock_trigger = if ($xmlText) { $xmlText -match 'SessionUnlock' } else { $false }
     xml_has_boot_trigger = if ($xmlText) { $xmlText -match 'BootTrigger' } else { $false }
@@ -132,7 +146,7 @@ $heartbeat = @{ exists = (Test-Path $heartbeatPath); path = $heartbeatPath; age_
 if (Test-Path $heartbeatPath) {
   try {
     $hb = Get-Content $heartbeatPath -Raw | ConvertFrom-Json
-    $heartbeat.content = $hb
+    $heartbeat.content = @{ at = [double]$hb.at; pid = [int]$hb.pid; local_process_alive = [bool]$hb.local_process_alive }
     if ($hb.at) { $heartbeat.age_seconds = [int](([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) - [double]$hb.at) }
   } catch { $heartbeat['error'] = $_.Exception.Message }
 }
@@ -183,7 +197,15 @@ $previousPath = Join-Path $RestoreDir ("power-settings-before-{0}.json" -f (Get-
 $changes = New-Object System.Collections.Generic.List[object]
 
 if ($Apply) {
-  $snap | ConvertTo-Json -Depth 18 | Set-Content -Path $previousPath -Encoding UTF8
+  # Rollback needs only original power settings, not the complete host snapshot.
+  $rollbackBefore = @{
+    action_id = [string]$snap.action_id
+    captured_at = [string]$snap.captured_at
+    power_scheme = [string]$snap.power_scheme
+    power_settings = $snap.power_settings
+    is_admin = [bool]$isAdmin
+  }
+  $rollbackBefore | ConvertTo-Json -Depth 6 | Set-Content -Path $previousPath -Encoding UTF8 -ErrorAction Stop
   $commands = @(
     @{ name='sleep_timeout_ac_never'; cmd=@('powercfg','/setacvalueindex','SCHEME_CURRENT','SUB_SLEEP','STANDBYIDLE','0') },
     @{ name='hibernate_timeout_ac_never'; cmd=@('powercfg','/setacvalueindex','SCHEME_CURRENT','SUB_SLEEP','HIBERNATEIDLE','0') },
@@ -206,7 +228,8 @@ if ($Apply) {
     $installer = Join-Path $InstallRoot 'install_supervisor.ps1'
     if (Test-Path $installer) {
       $repair = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -RepairOnly -SkipVerify 2>&1 | Out-String
-      $changes.Add(@{ name='supervisor_task_repair'; ok=$true; output_tail=$repair.Substring([Math]::Max(0, $repair.Length - 4000)) }) | Out-Null
+      $repairExit = $LASTEXITCODE
+      $changes.Add(@{ name='supervisor_task_repair'; ok=($repairExit -eq 0); exit_code=$repairExit; output_tail=$repair.Substring([Math]::Max(0, $repair.Length - 4000)) }) | Out-Null
     }
   } catch { $changes.Add(@{ name='supervisor_task_repair'; ok=$false; error=$_.Exception.Message }) | Out-Null }
 }
@@ -276,10 +299,19 @@ if ($Apply -and -not $isAdmin) {
   if ($adminFailures.Count -gt 0) { $remainingBlockers.Add('some_power_or_adapter_changes_failed_without_elevation') | Out-Null }
 }
 if (-not $verification['supervisor_task_exists'] -or -not $verification['keepalive_task_exists']) { $remainingBlockers.Add('scheduled_task_repair_incomplete') | Out-Null }
+if (@($changes | Where-Object { $_.name -eq 'supervisor_task_repair' -and $_.ok -ne $true }).Count -gt 0) { $remainingBlockers.Add('supervisor_installer_reported_failure') | Out-Null }
 if (-not $verification['ac_sleep_never']) { $remainingBlockers.Add('ac_sleep_timeout_not_never') | Out-Null }
 
 $receipt['remaining_blockers'] = @($remainingBlockers)
 $receipt['ok'] = ($remainingBlockers.Count -eq 0)
-$receipt | ConvertTo-Json -Depth 24 | Set-Content -Path $ReceiptPath -Encoding UTF8
-Write-Output ($receipt | ConvertTo-Json -Depth 24)
+# Serialize only the bounded receipt, once, and publish via an atomic rename.
+$json = $receipt | ConvertTo-Json -Depth 8
+$tmpReceipt = "$ReceiptPath.tmp.$PID"
+try {
+  $json | Set-Content -Path $tmpReceipt -Encoding UTF8 -ErrorAction Stop
+  Move-Item -LiteralPath $tmpReceipt -Destination $ReceiptPath -Force -ErrorAction Stop
+} finally {
+  Remove-Item -LiteralPath $tmpReceipt -Force -ErrorAction SilentlyContinue
+}
+Write-Output $json
 if ($receipt['ok']) { exit 0 } else { exit 2 }

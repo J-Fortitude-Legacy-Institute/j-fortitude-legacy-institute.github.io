@@ -1118,6 +1118,17 @@ def main() -> None:
     if args.loop <= 0:
         run_once(args.batch)
         return
+    # Fail fast on missing configuration instead of appearing alive while
+    # repeatedly failing to authenticate. The credential stays in this process.
+    try:
+        if env("MEDIA_MIRROR_ENABLED", required=False).lower() != "true":
+            return
+        configured_supabase_origin()
+        env("SUPABASE_SERVICE_ROLE_KEY")
+        env("MEDIA_MIRROR_WORKER_ID")
+    except Exception as exc:
+        print(f"[mirror] startup configuration: {safe_mirror_loop_error(exc)}", flush=True)
+        raise SystemExit(2) from None
     while True:
         try:
             run_once(args.batch)

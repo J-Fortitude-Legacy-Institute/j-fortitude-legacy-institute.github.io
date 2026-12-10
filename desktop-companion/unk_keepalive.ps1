@@ -196,6 +196,13 @@ function Ensure-FixerWorker {
   }
 }
 
+function Test-MediaMirrorOptIn([string]$ProcessFlag, [string]$UserFlag) {
+  $process = $ProcessFlag.Trim().ToLowerInvariant()
+  $user = $UserFlag.Trim().ToLowerInvariant()
+  $effective = if ($process) { $process } else { $user }
+  return ($effective -eq 'true' -and (-not $user -or $user -eq 'true'))
+}
+
 function Ensure-MediaMirrorWorker {
   # The existing Unk keepalive is the sole startup owner. SYSTEM never launches
   # private-media processes under a different identity or credential store.
@@ -220,9 +227,17 @@ function Ensure-MediaMirrorWorker {
     Write-MediaMirrorHealthReceipt 'worker_protocol_unavailable'
     return
   }
-  if (([string]$env:MEDIA_MIRROR_ENABLED).Trim().ToLowerInvariant() -ne "true") {
+  # Scheduled tasks may miss nonsecret per-user settings. An explicit disable
+  # in either scope wins; absence alone may fall back to the owner's setting.
+  $processFlag = [string]$env:MEDIA_MIRROR_ENABLED
+  $userFlag = [string][Environment]::GetEnvironmentVariable('MEDIA_MIRROR_ENABLED','User')
+  if (-not (Test-MediaMirrorOptIn $processFlag $userFlag)) {
     Write-MediaMirrorHealthReceipt 'mirror_disabled'
     return
+  }
+  $env:MEDIA_MIRROR_ENABLED = 'true'
+  if ([string]::IsNullOrWhiteSpace([string]$env:MEDIA_MIRROR_WORKER_ID)) {
+    $env:MEDIA_MIRROR_WORKER_ID = ([string][Environment]::GetEnvironmentVariable('MEDIA_MIRROR_WORKER_ID','User')).Trim()
   }
   $configuredMirrorOrigin = ([string]$env:SUPABASE_URL).TrimEnd("/")
   if ([string]::IsNullOrWhiteSpace($configuredMirrorOrigin)) {
@@ -235,10 +250,9 @@ function Ensure-MediaMirrorWorker {
     Write-MediaMirrorHealthReceipt 'noncanonical_origin'
     return
   }
-  # Check presence only. Never log/retrieve/provision or pass a private key as
-  # a command-line argument. The child inherits its already-authorized environment.
-  if ([string]::IsNullOrWhiteSpace([string]$env:SUPABASE_SERVICE_ROLE_KEY) -or
-      [string]::IsNullOrWhiteSpace([string]$env:MEDIA_MIRROR_WORKER_ID)) {
+  # The worker validates its existing protected credential inside its own
+  # process before entering the loop. Never retrieve or pass that key here.
+  if ([string]::IsNullOrWhiteSpace([string]$env:MEDIA_MIRROR_WORKER_ID)) {
     Log "Media mirror startup unavailable: required runtime configuration absent."
     Write-MediaMirrorHealthReceipt 'missing_runtime_configuration'
     return

@@ -363,8 +363,36 @@ try {
   if (-not $current -or $current.State -ne "Running") { throw }
 }
 
+# Registration success is not a fresh heartbeat or authenticated workflow.
+function Test-RegisteredSupervisorTasks {
+  foreach ($name in @($TaskName,$KeepAliveTaskName)) {
+    try {
+      $task = Get-ScheduledTask -TaskName $name -ErrorAction Stop
+      if (-not $task -or $task.State -notin @('Ready','Running','Queued')) { return $false }
+    } catch { return $false }
+  }
+  return $true
+}
+
+function Test-FreshCompanionHeartbeat($Data, [double]$StartedAt, [double]$Now) {
+  try {
+    if ($null -eq $Data -or $null -eq $Data.at -or $Data.boot -eq $true -or $Data.local_process_alive -ne $true) { return $false }
+    $at = [double]$Data.at
+    $age = $Now - $at
+    if ([double]::IsNaN($at) -or [double]::IsInfinity($at) -or $age -lt 0 -or $age -ge 120 -or $at -lt $StartedAt) { return $false }
+    $childPid = [int]$Data.pid
+    if ($childPid -le 0) { return $false }
+    return [bool](Get-Process -Id $childPid -ErrorAction Stop)
+  } catch { return $false }
+}
+
+if (-not (Test-RegisteredSupervisorTasks)) {
+  Write-InstallLog '==> Supervisor/keepalive registration readback failed. Existing recovery remains available.' 'Yellow'
+  exit 2
+}
+
 if ($RepairOnly -or $SkipVerify) {
-  Write-InstallLog "==> Supervisor/keepalive tasks repaired. Verification skipped." "Green"
+  Write-InstallLog "==> Supervisor/keepalive registration verified; fresh heartbeat verification skipped." "Yellow"
   exit 0
 }
 
@@ -378,22 +406,19 @@ while ((Get-Date) -lt $deadline) {
   if (Test-Path $heartbeatFile) {
     try {
       $data = Get-Content $heartbeatFile -Raw | ConvertFrom-Json
-      $age = [double]((Get-Date -UFormat %s)) - [double]$data.at
-      $boot = $false
-      try { $boot = [bool]$data.boot } catch {}
-      if ($age -lt 120 -and [double]$data.at -ge $startedAt -and -not $boot) { $ok = $true; break }
+      if (Test-FreshCompanionHeartbeat $data $startedAt ([double]((Get-Date -UFormat %s)))) { $ok = $true; break }
     } catch {}
   }
   Start-Sleep -Seconds 3
 }
 
 if ($ok) {
-  Write-Host "==> Verified heartbeat received. Unk supervisor + keepalive are installed and running." -ForegroundColor Green
+  Write-Host "==> Fresh local heartbeat and task registration verified. Cloud authentication is not established by this check." -ForegroundColor Green
   Write-Host "    Logs: $env:USERPROFILE\.unk-companion\supervisor.log"
   Write-Host "    Keepalive: $env:USERPROFILE\.unk-companion\keepalive.log"
   Write-Host "    Uninstall: powershell -File .\install_supervisor.ps1 -Uninstall"
 } else {
   Write-Host "==> No verified heartbeat in 90s. Keeping supervisor + keepalive installed so they continue retrying." -ForegroundColor Yellow
   Write-Host "    Check $env:USERPROFILE\.unk-companion\supervisor.log and keepalive.log for details." -ForegroundColor Yellow
-  exit 0
+  exit 2
 }
