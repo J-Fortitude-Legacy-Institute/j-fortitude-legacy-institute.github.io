@@ -1122,6 +1122,25 @@ def _run_fast_probe(action_id: str) -> dict:
     return payload
 
 
+def _read_persistence_action_receipt(path, action_id, invocation_id, apply, exit_code):
+    """Only the current completed invocation can establish repair success."""
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, UnicodeError):
+        return None, "persistence_receipt_unreadable"
+    if (not isinstance(receipt, dict)
+            or receipt.get("action_id") != action_id
+            or receipt.get("invocation_id") != invocation_id
+            or receipt.get("applied") is not apply
+            or not isinstance(receipt.get("completed_at"), str)
+            or not receipt["completed_at"].strip()
+            or type(receipt.get("ok")) is not bool):
+        return None, "persistence_receipt_mismatch"
+    if exit_code != 0 or receipt["ok"] is not True:
+        return receipt, "persistence_repair_failed"
+    return receipt, None
+
+
 def cap_platform_persistence_repair(ctx: ActionContext) -> dict:
     """Diagnose and repair the Ground Zero always-on worker layer.
 
@@ -1157,9 +1176,11 @@ def cap_platform_persistence_repair(ctx: ActionContext) -> dict:
         return {"ok": False, "error": "repair_script_missing", "path": str(script)}
     apply = bool((ctx.payload or {}).get("apply")) or mode in {"apply", "repair"}
     timeout = 300 if apply else 240
+    invocation_id = uuid.uuid4().hex
     args = [
         "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
         "-File", str(script), "-ActionId", ctx.action_id,
+        "-InvocationId", invocation_id,
     ]
     if apply:
         args.append("-Apply")
@@ -1174,21 +1195,20 @@ def cap_platform_persistence_repair(ctx: ActionContext) -> dict:
     except Exception as e:
         return {"ok": False, "error": "run_failed", "detail": str(e)}
 
-    receipt_path = COMPANION_DIR / "persistence_repair_latest.json"
-    receipt = None
-    if receipt_path.exists():
-        try:
-            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        except Exception as e:
-            receipt = {"receipt_unreadable": str(e), "path": str(receipt_path)}
+    receipt_path = COMPANION_DIR / f"persistence_repair_{invocation_id}.json"
+    receipt, error = _read_persistence_action_receipt(
+        receipt_path, ctx.action_id, invocation_id, apply, r.returncode
+    )
     return {
-        "ok": r.returncode == 0,
+        "ok": error is None,
+        "error": error,
         "mode": "apply" if apply else "audit",
         "exit_code": r.returncode,
         "stdout_tail": (r.stdout or "")[-8000:],
         "stderr_tail": (r.stderr or "")[-4000:],
         "detail": receipt,
     }
+
 
 def cap_desktop_commander_repair(ctx: ActionContext) -> dict:
     """Run the bounded persistence probe for recurring desktop repair checks.

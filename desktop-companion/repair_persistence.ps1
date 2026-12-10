@@ -1,7 +1,8 @@
 param(
   [switch]$Apply,
   [switch]$RequestElevationIfNeeded,
-  [string]$ActionId = "manual"
+  [string]$ActionId = "manual",
+  [ValidatePattern("^(|[0-9a-f]{32})$")][string]$InvocationId = ""
 )
 
 $ErrorActionPreference = "Continue"
@@ -9,6 +10,8 @@ $InstallRoot = $PSScriptRoot
 $StateDir = Join-Path $env:USERPROFILE ".unk-companion"
 $ReceiptPath = Join-Path $StateDir "persistence_repair_latest.json"
 $RestoreDir = Join-Path $StateDir "power-restore"
+$InvocationReceiptPath = $null
+if ($InvocationId) { $InvocationReceiptPath = Join-Path $StateDir ("persistence_repair_{0}.json" -f $InvocationId) }
 $Now = Get-Date
 New-Item -ItemType Directory -Force -Path $StateDir, $RestoreDir | Out-Null
 
@@ -124,19 +127,37 @@ function ClassifyFailure($snap) {
   return @($classes | Select-Object -Unique)
 }
 
+# A successful elevated child owns its final evidence. Never overwrite it
+# with a launch acknowledgement, and never return success for a failed child.
+function Read-ElevatedRepairReceipt($Path, [string]$ExpectedAction, [string]$ExpectedInvocation, [int]$ChildExit) {
+  try {
+    $r = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ($r.action_id -cne $ExpectedAction -or $r.invocation_id -cne $ExpectedInvocation -or
+        $r.applied -isnot [bool] -or -not $r.applied -or
+        $r.ok -isnot [bool] -or -not $r.completed_at) { throw 'receipt_identity_or_completion_mismatch' }
+    if ($ChildExit -ne 0 -or -not $r.ok) {
+      return @{ ok = $false; error = 'elevated_repair_failed'; child_exit = $ChildExit; receipt = $r }
+    }
+    return @{ ok = $true; child_exit = $ChildExit; receipt = $r }
+  } catch {
+    return @{ ok = $false; error = 'elevated_receipt_unverified'; child_exit = $ChildExit }
+  }
+}
+
 $isAdmin = Is-Admin
 if ($Apply -and $RequestElevationIfNeeded -and -not $isAdmin) {
-  $args = @('-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$PSCommandPath`"",'-Apply','-ActionId',"`"$ActionId`"")
+  if (-not $InvocationId) {
+    $InvocationId = [Guid]::NewGuid().ToString('N')
+    $InvocationReceiptPath = Join-Path $StateDir ("persistence_repair_{0}.json" -f $InvocationId)
+  }
+  $args = @('-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$PSCommandPath`"",'-Apply','-ActionId',"`"$ActionId`"",'-InvocationId',$InvocationId)
   try {
-    $p = Start-Process powershell.exe -Verb RunAs -ArgumentList $args -Wait -PassThru
-    $receipt = @{ ok = $true; action_id = $ActionId; elevated_relaunch_requested = $true; elevated_pid = $p.Id; note = 'UAC prompt shown; elevated child will write persistence_repair_latest.json if approved.'; at = (Get-Date).ToString('o') }
-    $receipt | ConvertTo-Json -Depth 8 | Set-Content -Path $ReceiptPath -Encoding UTF8
-    Write-Output ($receipt | ConvertTo-Json -Depth 8)
-    exit 0
+    $p = Start-Process powershell.exe -Verb RunAs -ArgumentList $args -Wait -PassThru -ErrorAction Stop
+    $result = Read-ElevatedRepairReceipt $InvocationReceiptPath $ActionId $InvocationId $p.ExitCode
+    Write-Output ($result | ConvertTo-Json -Depth 9)
+    if ($result.ok) { exit 0 } else { exit 2 }
   } catch {
-    $receipt = @{ ok = $false; action_id = $ActionId; error = 'elevation_launch_failed'; detail = $_.Exception.Message; at = (Get-Date).ToString('o') }
-    $receipt | ConvertTo-Json -Depth 8 | Set-Content -Path $ReceiptPath -Encoding UTF8
-    Write-Output ($receipt | ConvertTo-Json -Depth 8)
+    Write-Output (@{ ok = $false; action_id = $ActionId; invocation_id = $InvocationId; error = 'elevation_launch_failed'; at = (Get-Date).ToString('o') } | ConvertTo-Json -Depth 4)
     exit 1
   }
 }
@@ -284,6 +305,7 @@ foreach ($ch in $changes) { $changesArray += ,([hashtable]$ch) }
 $receipt = @{}
 $receipt['ok'] = $true
 $receipt['action_id'] = $ActionId
+$receipt['invocation_id'] = $InvocationId
 $receipt['applied'] = [bool]$Apply
 $receipt['is_admin'] = $isAdmin
 $receipt['previous_settings_path'] = $previousSettingsPathForReceipt
@@ -309,6 +331,15 @@ $json = $receipt | ConvertTo-Json -Depth 8
 $tmpReceipt = "$ReceiptPath.tmp.$PID"
 try {
   $json | Set-Content -Path $tmpReceipt -Encoding UTF8 -ErrorAction Stop
+  if ($InvocationReceiptPath) {
+    $invocationTemp = "$InvocationReceiptPath.tmp.$PID"
+    try {
+      $json | Set-Content -LiteralPath $invocationTemp -Encoding UTF8 -ErrorAction Stop
+      Move-Item -LiteralPath $invocationTemp -Destination $InvocationReceiptPath -Force -ErrorAction Stop
+    } finally {
+      Remove-Item -LiteralPath $invocationTemp -Force -ErrorAction SilentlyContinue
+    }
+  }
   Move-Item -LiteralPath $tmpReceipt -Destination $ReceiptPath -Force -ErrorAction Stop
 } finally {
   Remove-Item -LiteralPath $tmpReceipt -Force -ErrorAction SilentlyContinue
