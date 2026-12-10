@@ -27,6 +27,7 @@ RETRIEVAL_FILE = STATE_DIR / "fixer_retrieval.json"
 PROJECT_REF = "kwbegsybeyyxfmavjswv"
 URL = f"https://{PROJECT_REF}.supabase.co/functions/v1/fixer-worker-control"
 SUPERVISOR_REPORT_URL = f"https://{PROJECT_REF}.supabase.co/functions/v1/desktop-supervisor-report"
+DIRECT_RECOVERY_URL = f"https://{PROJECT_REF}.supabase.co/functions/v1/unk-direct-recovery"
 LOOP_SECONDS = int(os.getenv("FIXER_LOOP_SECONDS", "60"))
 HTTP_TIMEOUT = 30
 # Production Project K repair RPCs can run longer than ordinary read-only URL
@@ -34,6 +35,29 @@ HTTP_TIMEOUT = 30
 CONTROL_HTTP_TIMEOUT = (10, 110)
 INSTANCE_ID = uuid.uuid4().hex
 MAX_EVIDENCE_CHARS = 12000
+DIRECT_RECOVERY_MAX_FAILURES = 2
+DIRECT_RECOVERY_BACKOFF_SECONDS = 300
+_direct_recovery_failures = 0
+_direct_recovery_not_before = 0.0
+
+
+def _reset_direct_recovery_backoff() -> None:
+    global _direct_recovery_failures, _direct_recovery_not_before
+    _direct_recovery_failures = 0
+    _direct_recovery_not_before = 0.0
+
+
+def _record_direct_recovery_failure(primary: dict, details: dict, now: float) -> dict:
+    global _direct_recovery_failures, _direct_recovery_not_before
+    _direct_recovery_failures += 1
+    result = {**primary, **details, "ok": False, "recovery_attempted": True,
+              "consecutive_recovery_failures": _direct_recovery_failures}
+    if _direct_recovery_failures >= DIRECT_RECOVERY_MAX_FAILURES:
+        _direct_recovery_not_before = now + DIRECT_RECOVERY_BACKOFF_SECONDS
+        result.update({"recovery_parked": True,
+                       "retry_after_seconds": DIRECT_RECOVERY_BACKOFF_SECONDS})
+    return result
+
 
 SAFE_LOCAL_ROOTS = [
     STATE_DIR.resolve(),
@@ -92,12 +116,15 @@ def _device_credentials() -> tuple[str, str]:
 
 
 def auth_headers() -> dict[str, str]:
-    key = _ops_key()
-    if key:
-        return {"x-unk-service-key": key}
+    # Preserve enrolled Project K machine identity. Do not send historical
+    # unscoped service keys originally issued for another destination.
     did, dkey = _device_credentials()
     if did and dkey:
         return {"x-device-id": did, "x-device-key": dkey}
+    if os.getenv("UNK_SERVICE_KEY_PROJECT_REF") == PROJECT_REF:
+        key = _ops_key()
+        if key:
+            return {"x-unk-service-key": key}
     return {}
 
 
@@ -105,18 +132,83 @@ def post_control(payload: dict) -> dict:
     headers = auth_headers()
     if not headers:
         return {"ok": False, "error": "no_machine_identity"}
-    response = requests.post(
-        URL,
-        headers={**headers, "content-type": "application/json"},
-        json=payload,
-        timeout=CONTROL_HTTP_TIMEOUT,
-    )
+    try:
+        response = requests.post(
+            URL,
+            headers={**headers, "content-type": "application/json"},
+            json=payload,
+            timeout=CONTROL_HTTP_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        primary = {"ok": False, "error": "primary_transport_unavailable",
+                   "transport_error_type": type(exc).__name__, "http_status": 503}
+        return _recover_project_k_transport(payload, primary)
     try:
         body = response.json()
     except Exception:
         body = {"ok": False, "error": f"http_{response.status_code}"}
     body["http_status"] = response.status_code
-    return body
+    return _recover_project_k_transport(payload, body)
+
+
+
+def _recover_project_k_transport(payload: dict, primary: dict) -> dict:
+    """Use only K's independently authenticated recovery path after REST outage.
+
+    Never turn a failed status, missing durable tick, or 401 into success.
+    Evidence-writing actions stay on the original authorized route. Two failed
+    direct attempts park only the fallback; the primary poll continues normally.
+    """
+    global _direct_recovery_failures, _direct_recovery_not_before
+    if primary.get("ok") is True:
+        _reset_direct_recovery_backoff()
+    if payload.get("action") != "tick":
+        return primary
+    if primary.get("http_status") != 503 or primary.get("error") not in (
+        "identity_lookup_unavailable", "primary_transport_unavailable", "http_503",
+    ):
+        return primary
+    now = time.monotonic()
+    if _direct_recovery_not_before and now < _direct_recovery_not_before:
+        return {**primary, "ok": False, "recovery_attempted": False,
+                "recovery_reason": "direct_recovery_backoff",
+                "consecutive_recovery_failures": _direct_recovery_failures,
+                "retry_after_seconds": max(1, int(_direct_recovery_not_before - now))}
+    if _direct_recovery_not_before:
+        _reset_direct_recovery_backoff()
+    did, dkey = _device_credentials()
+    if not did or not dkey:
+        return {**primary, "ok": False, "recovery_attempted": False, "recovery_reason": "no_enrolled_device"}
+    try:
+        response = requests.post(
+            DIRECT_RECOVERY_URL,
+            headers={"x-device-id": did, "x-device-key": dkey,
+                     "content-type": "application/json"},
+            json={"action": "tick"},
+            timeout=CONTROL_HTTP_TIMEOUT,
+        )
+        try:
+            recovered = response.json()
+        except ValueError:
+            recovered = {"error": "invalid_recovery_response"}
+        if not isinstance(recovered, dict):
+            recovered = {"error": "invalid_recovery_response"}
+        receipt = recovered.get("durable_tick_receipt")
+        if (response.status_code == 200 and recovered.get("ok") is True
+                and recovered.get("project_ref") == PROJECT_REF
+                and recovered.get("repair_tick_executed") is True
+                and isinstance(receipt, dict)
+                and bool(receipt.get("id")) and bool(receipt.get("created_at"))):
+            _reset_direct_recovery_backoff()
+            return {**recovered, "http_status": 200,
+                    "recovery_attempted": True, "mode": "project_k_direct_recovery",
+                    "repair_completion_verified": False}
+        return _record_direct_recovery_failure(primary, {
+                "recovery_http_status": response.status_code,
+                "recovery_error": str(recovered.get("error") or "unverified_tick")[:100]}, now)
+    except requests.RequestException as exc:
+        return _record_direct_recovery_failure(primary, {
+                "recovery_error_type": type(exc).__name__}, now)
 
 
 def report_fallback_event(message: str, evidence: dict) -> dict:
