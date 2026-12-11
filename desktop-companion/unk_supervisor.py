@@ -464,9 +464,17 @@ def _install_phase_zip(zip_url: str, expect_sha: str | None) -> dict:
     import zipfile
 
     bust = zip_url + ("&" if "?" in zip_url else "?") + f"cb={int(time.time())}"
-    req = urllib.request.Request(bust, headers={"Cache-Control": "no-cache"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        raw = r.read()
+    from urllib.parse import parse_qs, urlsplit
+    if "private" in parse_qs(urlsplit(zip_url).query).get("access", []):
+        from private_release_client import fetch_private_release, ReleaseError
+        try:
+            raw = fetch_private_release(zip_url, expect_sha, _load_device_creds())
+        except ReleaseError as exc:
+            return {"ok": False, "error": str(exc)}
+    else:
+        req = urllib.request.Request(bust, headers={"Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            raw = r.read()
     if len(raw) > 50 * 1024 * 1024:
         return {"ok": False, "error": "zip_too_large", "bytes": len(raw)}
 

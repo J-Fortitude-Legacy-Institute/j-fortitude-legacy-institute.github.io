@@ -2615,10 +2615,18 @@ def cap_self_update(ctx: ActionContext) -> dict:
     try:
         # Cache-bust: some CDNs serve a stale object for the same path.
         bust_url = zip_url + ("&" if "?" in zip_url else "?") + f"cb={int(time.time())}"
-        r = requests.get(bust_url, timeout=60, headers={"Cache-Control": "no-cache"})
-        if r.status_code != 200:
-            return {"ok": False, "error": "download_failed", "http": r.status_code}
-        raw = r.content
+        from urllib.parse import parse_qs, urlsplit
+        if "private" in parse_qs(urlsplit(zip_url).query).get("access", []):
+            from private_release_client import fetch_private_release, ReleaseError
+            try:
+                raw = fetch_private_release(zip_url, (ctx.payload or {}).get("expect_zip_sha256"), load_credentials())
+            except ReleaseError as exc:
+                return {"ok": False, "error": str(exc)}
+        else:
+            r = requests.get(bust_url, timeout=60, headers={"Cache-Control": "no-cache"})
+            if r.status_code != 200:
+                return {"ok": False, "error": "download_failed", "http": r.status_code}
+            raw = r.content
         if len(raw) > 50 * 1024 * 1024:
             return {"ok": False, "error": "zip_too_large", "bytes": len(raw)}
 

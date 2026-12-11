@@ -1,0 +1,1 @@
+import{j as r}from"./index-Do2SqqYh.js";import t from"./TeacherDashboard-DcLp6IiX.js";import"./WelcomeBackBanner-BBbGX43P.js";import"./activity-recovery-C53QM6qO.js";import"./history-B5rwqApe.js";import"./placement-score-VF_QbPWb.js";function a(){return r.jsx(t,{})}export{a as default};
