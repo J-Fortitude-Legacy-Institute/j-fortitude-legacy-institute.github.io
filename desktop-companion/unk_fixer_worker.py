@@ -203,6 +203,24 @@ def _recover_project_k_transport(payload: dict, primary: dict) -> dict:
             return {**recovered, "http_status": 200,
                     "recovery_attempted": True, "mode": "project_k_direct_recovery",
                     "repair_completion_verified": False}
+        # A verified, durable busy-cycle acknowledgement proves that the
+        # recovery transport answered, not that this worker executed a tick.
+        # Preserve the original failure and let the normal next poll proceed.
+        cycle = recovered.get("cycle")
+        if (response.status_code == 200 and recovered.get("ok") is True
+                and recovered.get("project_ref") == PROJECT_REF
+                and recovered.get("repair_tick_executed") is False
+                and isinstance(receipt, dict)
+                and bool(receipt.get("id")) and bool(receipt.get("created_at"))
+                and isinstance(cycle, dict)
+                and cycle.get("status") == "cycle_busy"
+                and cycle.get("queued_work_preserved") is True):
+            _reset_direct_recovery_backoff()
+            return {**primary, "ok": False, "recovery_attempted": True,
+                    "recovery_http_status": 200, "recovery_transport_verified": True,
+                    "recovery_reason": "cycle_busy", "repair_tick_executed": False,
+                    "repair_completion_verified": False,
+                    "recovery_deferred_receipt": {"id": receipt["id"], "created_at": receipt["created_at"]}}
         return _record_direct_recovery_failure(primary, {
                 "recovery_http_status": response.status_code,
                 "recovery_error": str(recovered.get("error") or "unverified_tick")[:100]}, now)
