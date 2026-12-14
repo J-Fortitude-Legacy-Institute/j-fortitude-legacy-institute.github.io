@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "region": "Kansas City regional envelope — Kansas and Missouri",
+  "bounds": {
+    "west": -95.4,
+    "south": 38.2,
+    "east": -93.6,
+    "north": 39.9
+  },
+  "source": "U.S. Census Bureau TIGERweb",
+  "vintage": "2026-01-01",
+  "coverageNote": "Rectangular initial import envelope, not a county boundary or a guarantee of every road. No legal travel direction, intersection connectivity, elevation, lane geometry or building data implied.",
+  "layers": [
+    {
+      "layer": 0,
+      "filename": "roads-0.json",
+      "sourceUrl": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation_LargeScale/MapServer/0",
+      "sourceFeatures": 247,
+      "segments": 247,
+      "vertices": 37107,
+      "rawSha256": "b1bfb7a759242440afd666c69c0168c502d372ad7a821b77999f5a00edcc868b",
+      "sha256": "8608d847457d9e662f7360cc71431f3d4c1fd57adbd668ae1e2bb102a6f1aee3"
+    },
+    {
+      "layer": 1,
+      "filename": "roads-1.json",
+      "sourceUrl": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation_LargeScale/MapServer/1",
+      "sourceFeatures": 1492,
+      "segments": 1493,
+      "vertices": 79638,
+      "rawSha256": "fb120b31622c55e457d14cbd6aecc9ec6f67c717933b9f54970750268ae47a65",
+      "sha256": "045873799ae119a9a6952b3f55b603e727bb8c30334c9ff8434b2b338c6f1b2e"
+    }
+  ]
+}

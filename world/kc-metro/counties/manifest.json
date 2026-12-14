@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "source": "U.S. Census Bureau 2026 TIGER/Line county all-roads shapefiles",
+  "vintage": "2026-01-01",
+  "coverageNote": "All source road records for these nine counties, including local roads. Not a guarantee of current road conditions, legal direction, intersection connectivity, or 3D building coverage.",
+  "counties": [
+    {
+      "fips": "20091",
+      "name": "Johnson",
+      "state": "KS",
+      "filename": "20091.json",
+      "sourceUrl": "https://www2.census.gov/geo/tiger/TIGER2026/ROADS/tl_2026_20091_roads.zip",
+      "sourceFeatures": 16806,
+      "segments": 16806,
+      "vertices": 212681,
+      "archiveSha256": "e70969277dc67f7a149d56593e2eec568e34f08da8acf327c3e27998de39f082",
+      "sha256": "24c6580165b05c09dfe6b9d4daf9b78cfcbff03e3514f28e6df14b8c9e1bdbb2"
+    },
+    {
+      "fips": "20103",
+      "name": "Leavenworth",
+      "state": "KS",
+      "filename": "20103.json",
+      "sourceUrl": "https://www2.census.gov/geo/tiger/TIGER2026/ROADS/tl_2026_20103_roads.zip",
+      "sourceFeatures": 4540,
+      "segments": 4540,
+      "vertices": 61876,
+      "archiveSha256": "36c9d9491ad8f199a46483d3460232c7d5c720e74da43508c4f41b3c0b08169d",
+      "sha256": "191e9c0acbecd5015b5a40831d84601a80e9ce8d07c4bfe19236082928c3ac0b"
+    },
+    {
+      "fips": "20121",
+      "name": "Miami",
+      "state": "KS",
+      "filename": "20121.json",
+      "sourceUrl": "https://www2.census.gov/geo/tiger/TIGER2026/ROADS/tl_2026_20121_roads.zip",
+      "sourceFeatures": 4905,
+      "segments": 4905,
+      "vertices": 59649,
+      "archiveSha256": "d307350e6ede4366bcc2f29c3eb82c14396f906f98cae106efbc028818cf33ba",
+      "sha256": "1d9d3590c7effd10539879333312f08ab9510079c10b5dfe819b7eb34d527d72"
+    },
+    {
+      "fips": "20209",
+      "name": "Wyandotte",
+      "state": "KS",
+      "filename": "20209.json",
+      "sourceUrl": "https://www2.census.gov/geo/tiger/TIGER2026/ROADS/tl_2026_20209_roads.zip",
+      "sourceFeatures": 7760,
+      "segments": 7760,
+      "vertices": 73751,
+      "archiveSha256": "5f4e81055ec10f7324279b8946ec6298987bd035e1bdf7a30c0ca41933c291e2",
+      "sha256": "13a9fe3c1e995eb449c8e458747afb9d6ce7e6510e2e29c44b291d125aeaa430"
+    },
+    {
+      "fips": "29037",
+      "name": "Cass",
+      "state": "MO",
+      "filename": "29037.json",
+      "sourceUrl": "https://www2.census.gov/geo/tiger/TIGER2026/ROADS/tl_2026_29037_roads.zip",
+      "sourceFeatures": 5147,
+      "segments": 5147,
+      "vertices": 72374,
+      "archiveSha256": "164058c28cd1b8f42d39448f872448233092da5bc582c8a712d99f18763425d0",
+      "sha256": "6d9cc3455e780207c94d162c11be5ba615b6543b0d15653d11f8ac052747f5f5"
+    },
+    {
+      "fips": "29047",
+      "name": "Clay",
+      "state": "MO",
+      "filename": "29047.json",
+      "sourceUrl": "https://www2.census.gov/geo/tiger/TIGER2026/ROADS/tl_2026_29047_roads.zip",
+      "sourceFeatures": 9061,
+      "segments": 9061,
+      "vertices": 109634,
+      "archiveSha256": "7586fbbf8de2ac87367b2c350e9560b0959b1509e61be18d1852d55b68402531",
+      "sha256": "5ab851de60bd7870732ea6e73a32c08a3b525dc5223d496923a0800e0fa7f7a7"
+    },
+    {
+      "fips": "29095",
+      "name": "Jackson",
+      "state": "MO",
+      "filename": "29095.json",
+      "sourceUrl": "https://www2.census.gov/geo/tiger/TIGER2026/ROADS/tl_2026_29095_roads.zip",
+      "sourceFeatures": 21522,
+      "segments": 21522,
+      "vertices": 209653,
+      "archiveSha256": "2d57afe1f0bd9932a86b234ac35a87449812c6dd5aaacc7b589a627fdbfa6a02",
+      "sha256": "cac480a9c35fbfab0ead709dfcd784f23fdf6b3ad67c18f6945812fcbbaf9c11"
+    },
+    {
+      "fips": "29165",
+      "name": "Platte",
+      "state": "MO",
+      "filename": "29165.json",
+      "sourceUrl": "https://www2.census.gov/geo/tiger/TIGER2026/ROADS/tl_2026_29165_roads.zip",
+      "sourceFeatures": 5790,
+      "segments": 5790,
+      "vertices": 78451,
+      "archiveSha256": "bb4b980d29076915af930158462a0803ab19f639572b95dac8a55194fc0a0c78",
+      "sha256": "a9beb385c88db0e8c3c0e2680d70bec5e51d8f57c24bda71dfb6d4690d1a6d4a"
+    },
+    {
+      "fips": "29177",
+      "name": "Ray",
+      "state": "MO",
+      "filename": "29177.json",
+      "sourceUrl": "https://www2.census.gov/geo/tiger/TIGER2026/ROADS/tl_2026_29177_roads.zip",
+      "sourceFeatures": 2180,
+      "segments": 2180,
+      "vertices": 54327,
+      "archiveSha256": "82632d91493d60e22a0b9cb1358fcd8c081406299a19f2a7b7f3041314624c12",
+      "sha256": "707a5bc5a48c9238d857138b0ddfa7c2aada87ffdc09f6f8ac6061589586e8df"
+    }
+  ]
+}

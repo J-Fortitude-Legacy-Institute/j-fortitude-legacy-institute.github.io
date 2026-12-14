@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "kind": "fortitude-missouri-wildlife-educational-low-poly-rigs",
+  "licensing": "Owner-authored procedural study geometry; sources linked in the species guide",
+  "authenticity": "Virtual prototypes, not real sightings or biologically validated models",
+  "sourceFiles": [
+    "src/lib/fortitude-missouri-wildlife.ts",
+    "src/lib/fortitude-wildlife-geometry.ts",
+    "src/lib/fortitude-wildlife-rigged-glb.ts"
+  ],
+  "models": [
+    {
+      "id": "white-tailed-deer",
+      "displayName": "White-tailed deer",
+      "group": "mammal",
+      "filename": "white-tailed-deer-study-rig.glb",
+      "bytes": 37564,
+      "sha256": "6d15971312c32a26251240229cc31e55a81660f54592a365491f21753c40ce36",
+      "clips": [
+        "Idle",
+        "Walk",
+        "Run"
+      ]
+    },
+    {
+      "id": "raccoon",
+      "displayName": "Raccoon",
+      "group": "mammal",
+      "filename": "raccoon-study-rig.glb",
+      "bytes": 31032,
+      "sha256": "86f4fbdd3c9eb41c8cc01e7ee1a68bf28da10598adf1d10446325ef3ce57e8cd",
+      "clips": [
+        "Idle",
+        "Walk",
+        "Run"
+      ]
+    },
+    {
+      "id": "river-otter",
+      "displayName": "North American river otter",
+      "group": "mammal",
+      "filename": "river-otter-study-rig.glb",
+      "bytes": 31092,
+      "sha256": "0ac0e83515cb96e1a9125152a71f0a143a53fdff042dcce043badb5b7e01470a",
+      "clips": [
+        "Idle",
+        "Walk",
+        "Run"
+      ]
+    },
+    {
+      "id": "three-toed-box-turtle",
+      "displayName": "Three-toed box turtle",
+      "group": "reptile",
+      "filename": "three-toed-box-turtle-study-rig.glb",
+      "bytes": 36484,
+      "sha256": "2cddfb52a3fe18c81582174057e5eacae46a372d2b2bf89c1208759c25a46ddc",
+      "clips": [
+        "Idle",
+        "Walk",
+        "Run"
+      ]
+    },
+    {
+      "id": "five-lined-skink",
+      "displayName": "Common five-lined skink",
+      "group": "reptile",
+      "filename": "five-lined-skink-study-rig.glb",
+      "bytes": 33244,
+      "sha256": "6b25b47ba2c3603f6a753f7c19724873bb5a77ece6582f7b789c6033dedaf917",
+      "clips": [
+        "Idle",
+        "Walk",
+        "Run"
+      ]
+    },
+    {
+      "id": "eastern-copperhead",
+      "displayName": "Eastern copperhead",
+      "group": "reptile",
+      "filename": "eastern-copperhead-study-rig.glb",
+      "bytes": 39772,
+      "sha256": "295c130ebfb7d88294421f15bd085f8aa6d8e5dc072d114f6536f39786ce38ed",
+      "clips": [
+        "Idle",
+        "Walk",
+        "Run"
+      ]
+    }
+  ]
+}

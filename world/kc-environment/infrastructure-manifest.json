@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "sources": {
+    "bridges": "FHWA 2025 National Bridge Inventory (public points only)",
+    "rails": "U.S. Census Bureau TIGERweb Railroad layer"
+  },
+  "notes": "Bridge inventory points are not deck models or clearance authority; rail polylines are not safe access or current train schedules.",
+  "bridges": {
+    "filename": "bridges.json.gz",
+    "count": 7043,
+    "sha256": "c3bc0aea4af6188fdd10b3a88efb7c5890305aeb62954d0d9860691dddfb53ae",
+    "sources": [
+      {
+        "url": "https://www.fhwa.dot.gov/bridge/nbi/2025/GeoJSON/KS25.geojson",
+        "count": 2777,
+        "sha256": "25030a9c17249339848e9833a2a94b49648cee5ed26ea0f8a48c4d0bde6b971e"
+      },
+      {
+        "url": "https://www.fhwa.dot.gov/bridge/nbi/2025/GeoJSON/MO25.geojson",
+        "count": 4266,
+        "sha256": "137cab24131ebf0fde127258ffade07c4a7227a86f56885f87353f97ec5d23aa"
+      }
+    ]
+  },
+  "rails": {
+    "filename": "rails.json.gz",
+    "count": 1231,
+    "sha256": "4ba88bfd63ba009d2104e0fdd1db20d3e1328d2db3828868ce227f7d958cd5b2",
+    "url": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation_LargeScale/MapServer/3/query?where=1%3D1&geometry=-95.4%2C38.2%2C-93.6%2C39.9&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&f=geojson&outFields=%2A&returnGeometry=true",
+    "sourceSha256": "a8e1b8e0548958d0ad6859853a9f1e73ec6a9cc636b85841a56d3787d4de4c7f"
+  }
+}
