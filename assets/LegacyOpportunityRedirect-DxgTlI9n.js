@@ -1,0 +1,1 @@
+import{ca as a,ab as r,j as t,dH as n}from"./index-BFSdaCTM.js";function i(){const{id:e}=a(),o=r();return e?t.jsx(n,{to:`/grant-engine/opportunities/${encodeURIComponent(e)}${o.search}`,replace:!0}):t.jsx(n,{to:"/grant-engine/opportunities",replace:!0})}export{i as default};
