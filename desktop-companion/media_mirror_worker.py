@@ -494,8 +494,13 @@ def tus_create(
         raise RuntimeError(f"TUS create failed: HTTP {r.status_code}")
     location = r.headers.get("Location")
     if not location:
-        raise RuntimeError("TUS create returned no Location header")
-    return validate_tus_location(endpoint, location)
+        raise MirrorUploadIndeterminate("TUS CREATE succeeded without Location; session state uncertain")
+    try:
+        return validate_tus_location(endpoint, location)
+    except (RuntimeError, ValueError):
+        # A successful CREATE may have committed a session even if its pointer is unsafe.
+        # Do not follow the pointer or issue a terminal failure for this exact lease.
+        raise MirrorUploadIndeterminate("TUS CREATE Location untrusted; session state uncertain") from None
 
 
 def tus_patch_chunk(
@@ -1025,7 +1030,7 @@ def run_once(batch_size: int = 1) -> int:
             except MirrorUploadIndeterminate:
                 # Do not convert an ACK loss into a failed terminal callback:
                 # Storage may already contain bytes and a successor must reconcile.
-                print("[mirror] upload acknowledgement uncertain; retain claim for reconciliation", flush=True)
+                print(f"[mirror] upload acknowledgement uncertain for {job['asset_id']} lease={lease_token}; retain claim for reconciliation", flush=True)
                 continue
             except Exception as e:  # noqa: BLE001
                 print(f"[mirror] FAILED {job.get('asset_id')}: {type(e).__name__}", flush=True)
