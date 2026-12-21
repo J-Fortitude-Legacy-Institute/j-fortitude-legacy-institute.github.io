@@ -441,7 +441,13 @@ def validate_tus_location(endpoint: str, location: str) -> str:
         raise RuntimeError("TUS upload Location escaped resumable Storage route")
     if any(part in (".", "..") for part in target.path.split("/")):
         raise RuntimeError("TUS upload Location contains path traversal")
+    # A bare route is not an upload session. Unsigned TUS CREATE must not
+    # introduce a query or path parameter into a privileged PATCH request.
+    if not target.path[len(TUS_ENDPOINT_PATH) + 1:].strip("/") or target.query or target.params:
+        raise RuntimeError("TUS upload Location has no session ID or has unexpected parameters")
     decoded_path = unquote(target.path)
+    if not decoded_path[len(TUS_ENDPOINT_PATH) + 1:].strip("/") or ";" in decoded_path:
+        raise RuntimeError("TUS upload Location has no decoded session ID or has path parameters")
     if (not decoded_path.startswith(TUS_ENDPOINT_PATH + "/") or
             any(part in (".", "..") for part in decoded_path.split("/")) or
             "\\" in decoded_path or target.fragment or
