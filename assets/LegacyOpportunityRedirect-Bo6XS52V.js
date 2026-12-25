@@ -1,0 +1,1 @@
+import{cb as r,ac as a,j as t,dH as n}from"./index-C0XarIHw.js";function i(){const{id:e}=r(),o=a();return e?t.jsx(n,{to:`/grant-engine/opportunities/${encodeURIComponent(e)}${o.search}`,replace:!0}):t.jsx(n,{to:"/grant-engine/opportunities",replace:!0})}export{i as default};
