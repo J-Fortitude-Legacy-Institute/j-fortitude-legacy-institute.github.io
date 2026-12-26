@@ -433,6 +433,8 @@ def validate_tus_location(endpoint: str, location: str) -> str:
     """
     if not isinstance(location, str) or not location.strip():
         raise RuntimeError("TUS upload Location missing")
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in location) or "?" in location or "#" in location:
+        raise RuntimeError("TUS upload Location contains ambiguous delimiters or whitespace")
     expected = urlparse(endpoint)
     target = urlparse(urljoin(endpoint.rstrip("/") + "/", location.strip()))
     if target.scheme != expected.scheme or target.netloc != expected.netloc:
@@ -446,6 +448,9 @@ def validate_tus_location(endpoint: str, location: str) -> str:
     if not target.path[len(TUS_ENDPOINT_PATH) + 1:].strip("/") or target.query or target.params:
         raise RuntimeError("TUS upload Location has no session ID or has unexpected parameters")
     decoded_path = unquote(target.path)
+    if (any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in decoded_path)
+            or any(ch in decoded_path for ch in ("%", "?", "#"))):
+        raise RuntimeError("TUS upload Location contains ambiguous encoded characters")
     if not decoded_path[len(TUS_ENDPOINT_PATH) + 1:].strip("/") or ";" in decoded_path:
         raise RuntimeError("TUS upload Location has no decoded session ID or has path parameters")
     if (not decoded_path.startswith(TUS_ENDPOINT_PATH + "/") or
