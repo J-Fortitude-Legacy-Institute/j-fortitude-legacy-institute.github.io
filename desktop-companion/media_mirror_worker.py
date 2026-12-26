@@ -1124,6 +1124,29 @@ def safe_mirror_loop_error(exc: BaseException) -> str:
     return kind
 
 
+def cooperative_rejoin_ready(loaded_sha, current_source, receipt, batch_finished):
+    """Return true only for an exact, verified installed successor at a clean boundary."""
+    if not batch_finished or not isinstance(receipt, dict):
+        return False
+    if receipt.get("project") != "kwbegsybeyyxfmavjswv":
+        return False
+    if receipt.get("package_hash_verified") is not True:
+        return False
+    package_sha = receipt.get("package_sha256")
+    if not isinstance(package_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", package_sha):
+        return False
+    if not isinstance(loaded_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", loaded_sha):
+        return False
+    current_sha = hashlib.sha256(current_source).hexdigest()
+    if current_sha == loaded_sha or receipt.get("media_mirror_worker_sha256") != current_sha:
+        return False
+    try:
+        compile(current_source, "media_mirror_worker.py", "exec")
+    except (SyntaxError, ValueError, TypeError):
+        return False
+    return True
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--batch", type=int, default=1)
@@ -1145,9 +1168,32 @@ def main() -> None:
     except Exception as exc:
         print(f"[mirror] startup configuration: {safe_mirror_loop_error(exc)}", flush=True)
         raise SystemExit(2) from None
+    from pathlib import Path
+    source_path = Path(__file__).resolve()
+    loaded_sha = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    receipt_path = Path.home() / ".unk-companion" / "media_mirror_successor.json"
+    batch_finished = False
     while True:
+        if batch_finished:
+            try:
+                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                current_source = source_path.read_bytes()
+                ready = cooperative_rejoin_ready(loaded_sha, current_source, receipt, True)
+            except (OSError, ValueError, TypeError):
+                ready = False
+            if ready:
+                print("[mirror] verified successor at clean batch boundary; native rejoin", flush=True)
+                if sys.platform == "win32":
+                    # Existing keepalive owns Windows relaunch; never spawn a second PID here.
+                    # Returning only after run_once returns releases the process naturally.
+                    print("[mirror] clean Windows exit for native keepalive", flush=True)
+                    return
+                os.execv(sys.executable, [sys.executable, str(source_path), *sys.argv[1:]])
+                raise RuntimeError("native rejoin returned unexpectedly")
+        batch_finished = False
         try:
             run_once(args.batch)
+            batch_finished = True
         except Exception as e:  # noqa: BLE001
             print(f"[mirror] top-level error: {safe_mirror_loop_error(e)}", flush=True)
         time.sleep(args.loop)

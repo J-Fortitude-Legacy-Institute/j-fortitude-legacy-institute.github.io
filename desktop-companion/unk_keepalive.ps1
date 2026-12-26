@@ -204,6 +204,23 @@ function Test-MediaMirrorOptIn([string]$ProcessFlag, [string]$UserFlag) {
 }
 
 function Ensure-MediaMirrorWorker {
+  if ($env:USERNAME -eq "SYSTEM") { return }
+  $sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $mutexName='Global\FortitudeMediaMirrorLaunch_'+$sid
+  $mutex=$null
+  $held=$false
+  try {
+    $mutex=[System.Threading.Mutex]::new($false,$mutexName)
+    try { $held=$mutex.WaitOne(0) }
+    catch [System.Threading.AbandonedMutexException] { $held=$true }
+    if (-not $held) { return }
+    Invoke-MediaMirrorEnsureUnderLock
+  } finally {
+    if ($held -and $mutex) { $mutex.ReleaseMutex() }
+    if ($mutex) { $mutex.Dispose() }
+  }
+}
+function Invoke-MediaMirrorEnsureUnderLock {
   # The existing Unk keepalive is the sole startup owner. SYSTEM never launches
   # private-media processes under a different identity or credential store.
   if ($env:USERNAME -eq "SYSTEM") { return }

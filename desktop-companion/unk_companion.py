@@ -2616,10 +2616,12 @@ def cap_self_update(ctx: ActionContext) -> dict:
         # Cache-bust: some CDNs serve a stale object for the same path.
         bust_url = zip_url + ("&" if "?" in zip_url else "?") + f"cb={int(time.time())}"
         from urllib.parse import parse_qs, urlsplit
+        private_verified = False
         if "private" in parse_qs(urlsplit(zip_url).query).get("access", []):
             from private_release_client import fetch_private_release, ReleaseError
             try:
                 raw = fetch_private_release(zip_url, (ctx.payload or {}).get("expect_zip_sha256"), load_credentials())
+                private_verified = True
             except ReleaseError as exc:
                 return {"ok": False, "error": str(exc)}
         else:
@@ -2657,6 +2659,28 @@ def cap_self_update(ctx: ActionContext) -> dict:
         entries = [p for p in stage.iterdir()]
         src_root = entries[0] if len(entries) == 1 and entries[0].is_dir() else stage
 
+        mirror = src_root / "media_mirror_worker.py"
+        mirror_bytes = mirror.read_bytes() if mirror.is_file() else None
+        if mirror_bytes is not None:
+            try:
+                compile(mirror_bytes, "media_mirror_worker.py", "exec")
+            except (SyntaxError, ValueError, TypeError):
+                shutil.rmtree(stage, ignore_errors=True)
+                return {"ok": False, "error": "mirror_source_invalid"}
+        import tempfile
+
+        def atomic_bytes(dest, data):
+            fd, tmp = tempfile.mkstemp(prefix=dest.name+".", dir=dest.parent)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp, dest)
+            finally:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+
         previous_build_ref = None
         try:
             if RUNNING_BUILD_FILE.exists():
@@ -2678,8 +2702,20 @@ def cap_self_update(ctx: ActionContext) -> dict:
                 bkp.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(dst, bkp)
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            if rel == Path("media_mirror_worker.py"):
+                atomic_bytes(dst, mirror_bytes)
+            else:
+                shutil.copy2(src, dst)
             swapped.append(str(rel))
+
+        if private_verified and expect == zip_sha256 and mirror_bytes is not None:
+            installed = (script_dir / "media_mirror_worker.py").read_bytes()
+            if installed != mirror_bytes:
+                return {"ok": False, "error": "mirror_install_readback_mismatch"}
+            receipt = {"project": "kwbegsybeyyxfmavjswv",
+                       "package_hash_verified": True, "package_sha256": zip_sha256,
+                       "media_mirror_worker_sha256": hashlib.sha256(installed).hexdigest()}
+            atomic_bytes(COMPANION_DIR / "media_mirror_successor.json", json.dumps(receipt).encode("utf8"))
 
         # Converge legacy visible launchers before attempting scheduled-task
         # repair. Task registration may require elevation on older installs,
@@ -4457,6 +4493,9 @@ def _write_background_worker_registry() -> None:
         print(f"[background-workers] registry read failed: {type(exc).__name__}")
         return
     for name, script_name, _log_name, _loop in _BACKGROUND_WORKERS:
+        # Windows mirror PID truth belongs to the native keepalive health receipt.
+        if sys.platform == "win32" and name == "mirror-worker" and script_name == "media_mirror_worker.py":
+            continue
         proc = _BACKGROUND_WORKER_PROCS.get(name)
         if proc is not None and proc.poll() is None:
             payload[f"{name}:{script_name}"] = proc.pid
@@ -4473,6 +4512,11 @@ def _write_background_worker_registry() -> None:
 
 def _spawn_background_worker(name: str, script_name: str, log_name: str, loop_seconds: str) -> None:
     """Reuse one healthy worker and terminate historical duplicates before spawn."""
+    # Windows keepalive is the sole mirror startup authority. Do not discover,
+    # terminate, register, or spawn mirror PIDs from this competing path.
+    if sys.platform == "win32" and name == "mirror-worker" and script_name == "media_mirror_worker.py":
+        print("[mirror-worker] startup delegated to native Windows keepalive")
+        return
     try:
         existing = _discover_background_worker_pids(script_name)
         if existing:

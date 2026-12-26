@@ -465,10 +465,12 @@ def _install_phase_zip(zip_url: str, expect_sha: str | None) -> dict:
 
     bust = zip_url + ("&" if "?" in zip_url else "?") + f"cb={int(time.time())}"
     from urllib.parse import parse_qs, urlsplit
+    private_verified = False
     if "private" in parse_qs(urlsplit(zip_url).query).get("access", []):
         from private_release_client import fetch_private_release, ReleaseError
         try:
             raw = fetch_private_release(zip_url, expect_sha, _load_device_creds())
+            private_verified = True
         except ReleaseError as exc:
             return {"ok": False, "error": str(exc)}
     else:
@@ -496,6 +498,13 @@ def _install_phase_zip(zip_url: str, expect_sha: str | None) -> dict:
         if not (src_root / "unk_companion.py").exists():
             return {"ok": False, "error": "package_missing_companion"}
 
+        mirror = src_root / "media_mirror_worker.py"
+        mirror_bytes = mirror.read_bytes() if mirror.is_file() else None
+        if mirror_bytes is not None:
+            try:
+                compile(mirror_bytes, "media_mirror_worker.py", "exec")
+            except (SyntaxError, ValueError, TypeError):
+                return {"ok": False, "error": "mirror_source_invalid"}
         backup = COMPANION_DIR / f"supervisor-backup-{int(time.time())}"
         backup.mkdir(parents=True, exist_ok=True)
         copied: list[str] = []
@@ -512,8 +521,42 @@ def _install_phase_zip(zip_url: str, expect_sha: str | None) -> dict:
                     shutil.copy2(dest, bdest)
                 except Exception:
                     pass
-            shutil.copy2(src, dest)
+            if rel == Path("media_mirror_worker.py"):
+                import os
+                import tempfile
+                fd, tmp = tempfile.mkstemp(prefix=dest.name+".", dir=dest.parent)
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(mirror_bytes)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(tmp, dest)
+                finally:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+            else:
+                shutil.copy2(src, dest)
             copied.append(str(rel))
+        # Only successful exact private releases authorize a mirror successor.
+        if private_verified and expect_sha == sha and mirror_bytes is not None:
+            installed = (HERE / "media_mirror_worker.py").read_bytes()
+            if installed != mirror_bytes:
+                return {"ok": False, "error": "mirror_install_readback_mismatch"}
+            import os
+            import tempfile
+            receipt = {"project": "kwbegsybeyyxfmavjswv",
+                       "package_hash_verified": True, "package_sha256": sha,
+                       "media_mirror_worker_sha256": hashlib.sha256(installed).hexdigest()}
+            fd, tmp = tempfile.mkstemp(prefix="media_mirror_successor.", dir=COMPANION_DIR)
+            try:
+                with os.fdopen(fd, "w", encoding="utf8") as f:
+                    json.dump(receipt, f)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp, COMPANION_DIR / "media_mirror_successor.json")
+            finally:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
         return {"ok": True, "files": len(copied), "zip_sha256": sha, "backup": str(backup), "build_ref": zip_url}
     finally:
         shutil.rmtree(stage, ignore_errors=True)
