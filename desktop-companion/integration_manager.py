@@ -237,7 +237,7 @@ def _step_install(integ: dict, task: dict) -> dict:
         if gh:
             try:
                 p = subprocess.run(
-                    [gh, "secret", "set", name, "--repo", DEFAULT_REPO, "--body-file", "-"],
+                    [gh, "secret", "set", name, "--repo", DEFAULT_REPO],
                     input=value, capture_output=True, text=True, timeout=120,
                 )
                 entry["github_actions"] = p.returncode == 0
@@ -369,7 +369,11 @@ def _step_rotate(integ: dict, task: dict) -> dict:
             # Legacy allow-listed operational token: full repo/CI sync path.
             out = _rotate({"secret_name": name, "token_name": name, "run_tests": False})
             receipt.update({k: v for k, v in out.items() if k != "ok"})
-            ok = bool(out.get("ok"))
+            # Backend registration alone is not complete repo/CI synchronization.
+            ok = out.get("ok") is True and out.get("credential_sync_complete") is True
+            if not ok and out.get("backend_registered") is True:
+                # Do not automatically rotate again after a partial commit.
+                return {**receipt, "ok": False, "status": "blocked", "reason": "credential_sync_incomplete"}
         else:
             # Registry-driven token: generate locally, install everywhere approved.
             _store_put(name, secrets.token_hex(24))

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101e22">
+<title>Fortitude Radio · Open Music Library</title>
+<link rel="stylesheet" href="./radio.css">
+<script src="./radio.js" defer></script>
+</head>
+<body>
+<header><a href="/fortitude-map" target="_top">← My Journey</a><b>FORTITUDE RADIO</b><a href="/fortitude-map#artist-studio" target="_top">Artist Studio ↗</a></header>
+<main>
+<section class="deck" aria-label="Player">
+<div class="art" aria-hidden="true"><div class="disc"><span>FR</span></div></div>
+<div class="console">
+<small id="album">OPEN MUSIC LIBRARY</small>
+<h1 id="title">Fortitude Radio</h1>
+<div id="artist"></div>
+<audio preload="none"></audio>
+<div class="seek"><time id="time">0:00</time><input type="range" min="0" max="1000" step="1" value="0" aria-label="Seek"><time id="duration">0:00</time></div>
+<div class="buttons"><button id="previous" aria-label="Previous track">|◀</button><button id="play" disabled>Play</button><button id="next" aria-label="Next track">▶|</button><button id="shuffle" aria-pressed="false">Shuffle</button></div>
+<p id="status" role="status">Loading recordings…</p>
+<div class="links"><a id="source" target="_blank" rel="noopener noreferrer" hidden>Recording credits ↗</a><a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener noreferrer">CC0 1.0 ↗</a></div>
+</div>
+</section>
+<section class="browse" aria-label="Browse music">
+<div class="head"><h2>Open Music Library</h2><span id="size"></span></div>
+<div class="filters"><select aria-label="Collection"><option value="all">All recordings</option></select><input type="search" aria-label="Find music" placeholder="Search title, artist or composer"></div>
+<div id="tracks"></div>
+<p>Public-domain recordings. Plays here are separate from member releases and artist royalty estimates.</p>
+</section>
+</main>
+</body>
+</html>

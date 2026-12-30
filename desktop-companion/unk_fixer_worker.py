@@ -356,7 +356,7 @@ def tick() -> dict:
             "Fixer alive; primary control endpoint unavailable, preserving local focus.",
             {"worker": "fixer", "worker_instance": INSTANCE_ID, "pid": os.getpid(), "mode": "fallback_heartbeat", "primary_control_status": 404, "focus": focus},
         )
-        return {"ok": bool(fallback.get("ok")), "mode": "fallback_heartbeat", "primary_control_status": 404, "fallback": fallback, "focus": focus}
+        return {"ok": False, "mode": "fallback_heartbeat", "primary_control_status": 404, "fallback": fallback, "focus": focus, "fallback_heartbeat_verified": fallback.get("ok") is True, "repair_tick_executed": False, "repair_completion_verified": False}
     retrieval = gather_retrieval(payload)
     if retrieval:
         payload["retrieval_result"] = retrieval
@@ -392,7 +392,9 @@ def main() -> None:
             retrieval = result.get("retrieval_result") or {}
             if retrieval:
                 log("retrieval_completed focus=" + str(focus.get("id") or "none") + " recorded=" + str(bool((retrieval.get("recorded") or {}).get("ok"))))
-            if result.get("ok"):
+            if result.get("mode") == "fallback_heartbeat":
+                log("heartbeat_only primary_control_status=" + str(result.get("primary_control_status") or "unknown") + " fallback_verified=" + str(result.get("fallback_heartbeat_verified") is True))
+            elif result.get("ok"):
                 log("tick_ok focus=" + str(focus.get("id") or "none") + " severity=" + str(focus.get("severity") or "") + " awaiting_verification=" + str(bool(focus.get("awaiting_verification"))))
             else:
                 log("tick_failed error=" + str(result.get("error") or result.get("heartbeat_error") or "unknown"))

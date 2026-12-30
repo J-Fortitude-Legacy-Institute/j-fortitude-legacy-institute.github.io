@@ -44,6 +44,8 @@ ALLOWED_TOKENS = {"E2E_FIXTURE_TOKEN"}
 ALLOWED_ENV_FILES = {".env.integration"}
 ALLOWED_TEST_SCRIPTS = {"test:integration"}
 DEFAULT_REPO = "J-Fortitude-Legacy-Institute/grantflow-gateway"
+# Public Project K gateway key, not a device or operator credential.
+PROJECT_K_PUBLISHABLE_KEY = 'sb_publishable_71YhGNn088MamieIZXBAaw_kv3w4wc9'
 
 # Repo checkouts Unk is permitted to touch for this operation.
 ALLOWED_REPO_ROOTS = [
@@ -242,11 +244,11 @@ def rotate(payload: dict[str, Any]) -> dict:
     receipt["fingerprint_prefix"] = digest[:8]
 
     # ---- 2. register the fingerprint with the backend ----
-    base = functions_base or canonical_functions
+    base = functions_base or alternate_k_functions
     try:
         r = requests.post(
             f"{base}/ops-secret-rotate",
-            headers={"Content-Type": "application/json", **auth_headers},
+            headers={"Content-Type": "application/json", "apikey": PROJECT_K_PUBLISHABLE_KEY, **auth_headers},
             json={
                 "action": "rotate",
                 "token_name": token_name,
@@ -254,13 +256,32 @@ def rotate(payload: dict[str, Any]) -> dict:
                 "rotated_by": f"unk:ground-zero:{auth_mode}",
                 "receipt": {"source": "secret_rotate", "repo": repo_slug},
             },
+            allow_redirects=False,
             timeout=45,
         )
         receipt["backend_status"] = r.status_code
-        body = r.json() if r.content else {}
+        try:
+            body = r.json() if r.content else {}
+        except ValueError:
+            body = None
+        if 300 <= r.status_code < 400:
+            receipt["backend_error"] = "unexpected_redirect"
+            return {"ok": False, "error": "backend_rotate_failed", **receipt}
+        if not isinstance(body, dict):
+            receipt["backend_error"] = "invalid_gateway_response"
+            return {"ok": False, "error": "backend_rotate_failed", **receipt}
         receipt["backend_registered"] = bool(body.get("rotated")) and r.ok
         if not receipt["backend_registered"]:
-            receipt["backend_error"] = str(body.get("error") or "rotate_failed")
+            code = body.get("code")
+            if 300 <= r.status_code < 400:
+                receipt["backend_error"] = "unexpected_redirect"
+            elif r.status_code == 401 and code in ("UNAUTHORIZED_NO_AUTH_HEADER", "UNAUTHORIZED_INVALID_JWT", "INVALID_JWT"):
+                receipt["backend_error"] = "gateway_auth_rejected"
+                receipt["backend_error_code"] = code
+            elif r.status_code == 401 and body.get("error") == "unauthorized":
+                receipt["backend_error"] = "handler_auth_rejected"
+            else:
+                receipt["backend_error"] = "rotate_failed"
             return {"ok": False, "error": "backend_rotate_failed", **receipt}
     except Exception as exc:
         receipt["backend_error"] = type(exc).__name__
@@ -275,7 +296,7 @@ def rotate(payload: dict[str, Any]) -> dict:
     else:
         try:
             p = subprocess.run(
-                [gh, "secret", "set", token_name, "--repo", repo_slug, "--body-file", "-"],
+                [gh, "secret", "set", token_name, "--repo", repo_slug],
                 input=token,
                 capture_output=True,
                 text=True,
@@ -325,5 +346,10 @@ def rotate(payload: dict[str, Any]) -> dict:
     # Scrub: token must not survive past this point in any returned structure.
     del token
 
+    receipt["credential_sync_complete"] = bool(
+        receipt["backend_registered"] and receipt["github_secret_updated"]
+        and receipt["local_env_updated"]
+        and (not run_tests or receipt.get("tests_passed", False))
+    )
     receipt["ok"] = bool(receipt["backend_registered"])
     return receipt
